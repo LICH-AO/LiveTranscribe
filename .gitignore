@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# PyInstaller / local build output
+build/
+dist/
+*.egg-info/
+
+# Large model weight (over GitHub's 100 MB file limit); keep local copy
+models/sensevoice-int8/model.int8.onnx
+
+# Local logs and temporary test data
+*.log
+_verify*/
+_scratch/
+_ui_rewrite/
