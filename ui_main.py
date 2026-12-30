@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QByteArray, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QColorDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -59,6 +60,26 @@ DEFAULT_SETTINGS = {
     "overlay_pos": None,
     "window_geometry_v2": "",
 }
+
+CUSTOM_COLOR_DATA = "__custom_color__"
+
+
+def normalize_color(value: object, fallback: str = "#ffffff") -> str:
+    color = QColor(str(value or ""))
+    return color.name(QColor.NameFormat.HexRgb) if color.isValid() else fallback
+
+
+def color_swatch_icon(hex_color: str) -> QIcon:
+    """Small color swatch shown inside the subtitle color selector."""
+    pixmap = QPixmap(14, 14)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    color = QColor(normalize_color(hex_color))
+    painter.setPen(QPen(QColor("#666666")))
+    painter.setBrush(color)
+    painter.drawRect(1, 1, 11, 11)
+    painter.end()
+    return QIcon(pixmap)
 
 
 def settings_path() -> Path:
@@ -251,6 +272,9 @@ class MainWindow(QMainWindow):
         self._last_model_error = ""
         self._populating_models = False
         self._updating_overlay = False
+        self._custom_color_index = -1
+        self._updating_transcript_filter = False
+        self._transcript_entries: list[object] = []
         self._last_notice = ""
         self._empty_label: Optional[QLabel] = None
 
@@ -460,9 +484,10 @@ class MainWindow(QMainWindow):
         color_label.setObjectName("fieldLabel")
         self.overlay_color_combo = QComboBox()
         for hex_color, label in TEXT_COLORS.items():
-            self.overlay_color_combo.addItem(label, hex_color)
-        self.overlay_color_combo.setToolTip("字幕文字颜色")
-        self.overlay_color_combo.setFixedWidth(78)
+            self.overlay_color_combo.addItem(color_swatch_icon(hex_color), label, hex_color)
+        self.overlay_color_combo.addItem("自定义…", CUSTOM_COLOR_DATA)
+        self.overlay_color_combo.setToolTip("字幕文字颜色：可选预设颜色，或点“自定义…”打开调色盘")
+        self.overlay_color_combo.setFixedWidth(100)
         lines_label = QLabel("行数")
         lines_label.setObjectName("fieldLabel")
         self.overlay_lines_spin = QSpinBox()
@@ -567,11 +592,21 @@ class MainWindow(QMainWindow):
         transcript_title.setObjectName("cardTitle")
         self.count_label = QLabel("本次 0 段")
         self.count_label.setObjectName("countLabel")
+        filter_label = QLabel("音源")
+        filter_label.setObjectName("fieldLabel")
+        self.transcript_filter_combo = QComboBox()
+        self.transcript_filter_combo.addItem("全部音源", "")
+        self.transcript_filter_combo.setFixedWidth(190)
+        self.transcript_filter_combo.setToolTip("筛看某个音源的文字；只影响屏幕显示，TXT 仍保留全部记录")
+        self.transcript_filter_combo.setEnabled(False)
         transcript_note = QLabel("时间 · 音源 · 文字")
         transcript_note.setObjectName("hint")
         transcript_head.addWidget(transcript_title)
         transcript_head.addWidget(self.count_label)
         transcript_head.addStretch(1)
+        transcript_head.addWidget(filter_label)
+        transcript_head.addWidget(self.transcript_filter_combo)
+        transcript_head.addSpacing(4)
         transcript_head.addWidget(transcript_note)
         transcript_layout.addLayout(transcript_head)
 
@@ -625,8 +660,9 @@ class MainWindow(QMainWindow):
         self.overlay_font_spin.valueChanged.connect(self._on_overlay_setting_changed)
         self.overlay_opacity_slider.valueChanged.connect(self._on_overlay_setting_changed)
         self.overlay_lines_spin.valueChanged.connect(self._on_overlay_setting_changed)
-        self.overlay_color_combo.currentIndexChanged.connect(self._on_overlay_setting_changed)
+        self.overlay_color_combo.currentIndexChanged.connect(self._on_overlay_color_changed)
         self.overlay_click_check.toggled.connect(self._on_overlay_setting_changed)
+        self.transcript_filter_combo.currentIndexChanged.connect(self._on_transcript_filter_changed)
 
     # ------------------------------------------------------------------
     # Settings / initial UI state
@@ -642,9 +678,7 @@ class MainWindow(QMainWindow):
             self.overlay_opacity_value.setText(f"{opacity}%")
             lines = max(1, min(4, int(self.settings.get("overlay_lines", 3))))
             self.overlay_lines_spin.setValue(lines)
-            color = str(self.settings.get("overlay_text_color", "#ffffff"))
-            index = self.overlay_color_combo.findData(color)
-            self.overlay_color_combo.setCurrentIndex(index if index >= 0 else 0)
+            self._apply_color_choice(str(self.settings.get("overlay_text_color", "#ffffff")))
             self.overlay_click_check.setChecked(bool(self.settings.get("overlay_click_through", False)))
         except Exception:
             pass
@@ -1068,11 +1102,63 @@ class MainWindow(QMainWindow):
         self.settings["overlay_font_size"] = int(self.overlay_font_spin.value())
         self.settings["overlay_opacity"] = int(self.overlay_opacity_slider.value())
         self.settings["overlay_lines"] = int(self.overlay_lines_spin.value())
-        self.settings["overlay_text_color"] = str(self.overlay_color_combo.currentData() or "#ffffff")
+        self.settings["overlay_text_color"] = normalize_color(
+            self.overlay_color_combo.currentData(),
+            normalize_color(self.settings.get("overlay_text_color", "#ffffff")),
+        )
         self.settings["overlay_click_through"] = bool(self.overlay_click_check.isChecked())
         self.overlay_opacity_value.setText(f"{self.settings['overlay_opacity']}%")
         save_settings(self.settings)
         self.overlay.apply_settings(self.settings)
+
+    # ------------------------------------------------------------------
+    # Subtitle colour selection
+    # ------------------------------------------------------------------
+    def _apply_color_choice(self, color: str) -> None:
+        normalized = normalize_color(color)
+        index = self.overlay_color_combo.findData(normalized)
+        if index < 0:
+            index = self._ensure_custom_color_item(normalized)
+        self.overlay_color_combo.setCurrentIndex(index)
+
+    def _ensure_custom_color_item(self, hex_color: str) -> int:
+        label = hex_color.upper()
+        if self._custom_color_index < 0:
+            sentinel = self.overlay_color_combo.findData(CUSTOM_COLOR_DATA)
+            if sentinel < 0:
+                self.overlay_color_combo.addItem("自定义…", CUSTOM_COLOR_DATA)
+                sentinel = self.overlay_color_combo.count() - 1
+            self.overlay_color_combo.insertItem(
+                sentinel, color_swatch_icon(hex_color), label, hex_color
+            )
+            self._custom_color_index = sentinel
+        else:
+            self.overlay_color_combo.setItemText(self._custom_color_index, label)
+            self.overlay_color_combo.setItemIcon(
+                self._custom_color_index, color_swatch_icon(hex_color)
+            )
+            self.overlay_color_combo.setItemData(self._custom_color_index, hex_color)
+        return self._custom_color_index
+
+    def _on_overlay_color_changed(self, _index: int) -> None:
+        if self._updating_overlay:
+            return
+        data = str(self.overlay_color_combo.currentData() or "")
+        if data != CUSTOM_COLOR_DATA:
+            self._on_overlay_setting_changed()
+            return
+        previous = normalize_color(self.settings.get("overlay_text_color", "#ffffff"))
+        chosen = QColorDialog.getColor(QColor(previous), self, "选择字幕文字颜色")
+        valid = chosen.isValid()
+        self._updating_overlay = True
+        try:
+            self._apply_color_choice(
+                chosen.name(QColor.NameFormat.HexRgb) if valid else previous
+            )
+        finally:
+            self._updating_overlay = False
+        if valid:
+            self._on_overlay_setting_changed()
 
     def _on_overlay_moved(self, x: int, y: int) -> None:
         self.settings["overlay_pos"] = [int(x), int(y)]
@@ -1083,6 +1169,88 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
     def _selected_sources(self) -> list[AudioSource]:
         return [source for source in self._sources if source.id in self._checked_ids]
+
+    def _reset_transcript_view(self) -> None:
+        self._transcript_entries.clear()
+        self._updating_transcript_filter = True
+        try:
+            self.transcript_filter_combo.clear()
+            self.transcript_filter_combo.addItem("全部音源", "")
+            self.transcript_filter_combo.setCurrentIndex(0)
+        finally:
+            self._updating_transcript_filter = False
+        self.transcript_edit.clear()
+        self._update_transcript_count()
+
+    def _remember_transcript_source(self, source_id: str, source_label: str) -> None:
+        if not source_id:
+            return
+        index = self.transcript_filter_combo.findData(source_id)
+        if index < 0:
+            self.transcript_filter_combo.addItem(source_label, source_id)
+            index = self.transcript_filter_combo.count() - 1
+        else:
+            self.transcript_filter_combo.setItemText(index, source_label)
+        self.transcript_filter_combo.setItemData(
+            index, source_label, Qt.ItemDataRole.ToolTipRole
+        )
+
+    def _transcript_filter_id(self) -> str:
+        return str(self.transcript_filter_combo.currentData() or "")
+
+    def _entry_matches_transcript_filter(self, entry: object) -> bool:
+        filter_id = self._transcript_filter_id()
+        return not filter_id or str(getattr(entry, "source_id", "")) == filter_id
+
+    @staticmethod
+    def _format_transcript_entry(entry: object) -> str:
+        return f"{entry.time_text}  [{entry.source_label}]  {entry.text}"
+
+    def _append_transcript_entry_to_view(self, entry: object) -> None:
+        try:
+            line = self._format_transcript_entry(entry)
+        except Exception:
+            return
+        self.transcript_edit.appendPlainText(line)
+        cursor = self.transcript_edit.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.transcript_edit.setTextCursor(cursor)
+        self.transcript_edit.ensureCursorVisible()
+
+    def _on_transcript_filter_changed(self, _index: int) -> None:
+        if self._updating_transcript_filter:
+            return
+        self._render_transcript()
+
+    def _render_transcript(self) -> None:
+        lines: list[str] = []
+        for entry in self._transcript_entries:
+            if not self._entry_matches_transcript_filter(entry):
+                continue
+            try:
+                lines.append(self._format_transcript_entry(entry))
+            except Exception:
+                continue
+        self.transcript_edit.setPlainText("\n".join(lines))
+        cursor = self.transcript_edit.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.transcript_edit.setTextCursor(cursor)
+        self.transcript_edit.ensureCursorVisible()
+        self._update_transcript_count()
+
+    def _update_transcript_count(self) -> None:
+        total = len(self._transcript_entries)
+        filter_id = self._transcript_filter_id()
+        if filter_id:
+            visible = sum(
+                1
+                for entry in self._transcript_entries
+                if str(getattr(entry, "source_id", "")) == filter_id
+            )
+            self.count_label.setText(f"显示 {visible} / 共 {total} 段")
+        else:
+            self.count_label.setText(f"本次 {total} 段")
+        self.transcript_filter_combo.setEnabled(total > 0)
 
     def _on_start_clicked(self) -> None:
         if self._current_state != "idle" or self._loading_model or not self.engine.loaded:
@@ -1096,8 +1264,7 @@ class MainWindow(QMainWindow):
         self._hide_notice()
         self._entry_count = 0
         self._current_record_path = ""
-        self.count_label.setText("本次 0 段")
-        self.transcript_edit.clear()
+        self._reset_transcript_view()
         self.control_path.setText("正在创建本次的 TXT…")
         self.control_title.setText("正在启动音频采集…")
         self.open_last_btn.setEnabled(False)
@@ -1151,8 +1318,8 @@ class MainWindow(QMainWindow):
         data = info if isinstance(info, dict) else {}
         path = str(data.get("path") or "")
         self._current_record_path = path
-        self._entry_count = 0
-        self.count_label.setText("本次 0 段")
+        self._entry_count = len(self._transcript_entries)
+        self._update_transcript_count()
         self.control_path.setText(f"正在写入：{Path(path).name}" if path else "正在写入本次 TXT…")
         self.control_title.setText("正在转写，边听边写…")
         self.open_last_btn.setEnabled(False)
@@ -1168,7 +1335,7 @@ class MainWindow(QMainWindow):
         entries = int(data.get("entries") or 0)
         self._current_record_path = path
         self._entry_count = entries
-        self.count_label.setText(f"本次 {entries} 段")
+        self._update_transcript_count()
         if entries:
             self.control_title.setText(f"已保存 · 本次共 {entries} 段文字")
         else:
@@ -1183,18 +1350,16 @@ class MainWindow(QMainWindow):
 
     def _on_entry_added(self, entry: object) -> None:
         try:
-            time_text = entry.time_text
+            source_id = str(entry.source_id)
             source_label = entry.source_label
-            text = entry.text
         except Exception:
             return
-        self.transcript_edit.appendPlainText(f"{time_text}  [{source_label}]  {text}")
-        cursor = self.transcript_edit.textCursor()
-        cursor.movePosition(cursor.MoveOperation.End)
-        self.transcript_edit.setTextCursor(cursor)
-        self.transcript_edit.ensureCursorVisible()
+        self._transcript_entries.append(entry)
+        self._remember_transcript_source(source_id, str(source_label))
+        if self._entry_matches_transcript_filter(entry):
+            self._append_transcript_entry_to_view(entry)
+        self._update_transcript_count()
         self._entry_count += 1
-        self.count_label.setText(f"本次 {self._entry_count} 段")
         if self._current_state == "running":
             self.control_title.setText(f"正在转写 · 已识别 {self._entry_count} 段")
         self.overlay.add_entry(entry)
