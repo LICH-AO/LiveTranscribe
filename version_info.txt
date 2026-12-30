@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 2, 1, 0),
-    prodvers=(1, 2, 1, 0),
+    filevers=(1, 2, 2, 0),
+    prodvers=(1, 2, 2, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -15,11 +15,11 @@ VSVersionInfo(
         '080404b0',
         [StringStruct('CompanyName', 'Live Transcribe'),
          StringStruct('FileDescription', '实时转写 · 电脑声音转文字'),
-         StringStruct('FileVersion', '1.2.1.0'),
+         StringStruct('FileVersion', '1.2.2.0'),
          StringStruct('InternalName', 'LiveTranscribe'),
          StringStruct('OriginalFilename', '实时转写.exe'),
          StringStruct('ProductName', '实时转写'),
-         StringStruct('ProductVersion', '1.2.1.0')])
+         StringStruct('ProductVersion', '1.2.2.0')])
     ]),
     VarFileInfo([VarStruct('Translation', [2052, 1200])])
   ]

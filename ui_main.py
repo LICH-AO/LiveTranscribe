@@ -462,7 +462,7 @@ class MainWindow(QMainWindow):
         overlay_head.setSpacing(5)
         overlay_title = QLabel("字幕浮窗")
         overlay_title.setObjectName("cardTitle")
-        overlay_tag = QLabel("置顶 · 透明")
+        overlay_tag = QLabel("置顶 · 可缩放")
         overlay_tag.setObjectName("hint")
         self.overlay_check = QCheckBox("显示字幕窗")
         overlay_head.addWidget(overlay_title)
@@ -478,7 +478,10 @@ class MainWindow(QMainWindow):
         self.overlay_font_spin = QSpinBox()
         self.overlay_font_spin.setRange(18, 56)
         self.overlay_font_spin.setSuffix(" px")
-        self.overlay_font_spin.setToolTip("字幕文字大小")
+        self.overlay_font_spin.setToolTip(
+            "字幕文字大小，范围 18–56 px。\n"
+            "背景会随字号等比缩放；也可以拖动浮窗右下角直接调整，字号会一起变化。"
+        )
         self.overlay_font_spin.setFixedWidth(72)
         color_label = QLabel("文字")
         color_label.setObjectName("fieldLabel")
@@ -493,7 +496,9 @@ class MainWindow(QMainWindow):
         self.overlay_lines_spin = QSpinBox()
         self.overlay_lines_spin.setRange(1, 4)
         self.overlay_lines_spin.setSuffix(" 行")
-        self.overlay_lines_spin.setToolTip("最多保留几条最近的识别结果；浮窗大小固定，放不下的旧结果不在浮窗显示")
+        self.overlay_lines_spin.setToolTip(
+            "最多保留几条最近的识别结果；背景大小只随字号变化，放不下的旧结果不在浮窗显示"
+        )
         self.overlay_lines_spin.setFixedWidth(64)
         overlay_row1.addWidget(font_label)
         overlay_row1.addWidget(self.overlay_font_spin)
@@ -523,7 +528,7 @@ class MainWindow(QMainWindow):
         self.overlay_click_check = QCheckBox("鼠标穿透")
         self.overlay_click_check.setToolTip(
             "开启后鼠标会直接穿过字幕窗；需要拖动或关闭时请先取消勾选。\n"
-            "取消勾选后按住字幕窗可拖动位置，位置会自动记住。"
+            "取消勾选后按住字幕窗可拖动位置，拖右下角可以缩放背景和字号，位置和大小会自动记住。"
         )
         overlay_row2.addWidget(opacity_label)
         overlay_row2.addWidget(self.overlay_opacity_slider)
@@ -646,6 +651,7 @@ class MainWindow(QMainWindow):
         self.session.session_started.connect(self._on_session_started)
         self.session.session_finished.connect(self._on_session_finished)
         self.overlay.position_changed.connect(self._on_overlay_moved)
+        self.overlay.size_changed.connect(self._on_overlay_resized)
 
         self.refresh_btn.clicked.connect(self._on_refresh_clicked)
         self.add_model_btn.clicked.connect(self._on_add_model)
@@ -1163,6 +1169,16 @@ class MainWindow(QMainWindow):
     def _on_overlay_moved(self, x: int, y: int) -> None:
         self.settings["overlay_pos"] = [int(x), int(y)]
         save_settings(self.settings)
+
+    def _on_overlay_resized(self, font_size: int) -> None:
+        """Keep the font control in sync when the overlay is resized by mouse."""
+        self.settings["overlay_font_size"] = int(font_size)
+        save_settings(self.settings)
+        self._updating_overlay = True
+        try:
+            self.overlay_font_spin.setValue(int(font_size))
+        finally:
+            self._updating_overlay = False
 
     # ------------------------------------------------------------------
     # Recording lifecycle
