@@ -15,6 +15,14 @@ TEXT_COLORS = {
     "#d8ffe9": "薄荷",
 }
 
+# The subtitle card is deliberately fixed-size. New entries, wrapping and the
+# number of visible entries must never resize the background or move its edges.
+OVERLAY_MAX_WIDTH = 960
+OVERLAY_HEIGHT = 180
+OVERLAY_PADDING = 20
+OVERLAY_META_GAP = 4
+OVERLAY_BLOCK_GAP = 10
+
 
 class SubtitleOverlay(QWidget):
     position_changed = Signal(int, int)
@@ -112,34 +120,76 @@ class SubtitleOverlay(QWidget):
         text.setWeight(QFont.Weight.DemiBold)
         return meta, text
 
-    def _blocks_for_width(self, width: int) -> list[tuple[str, str, float, float]]:
+    def _wrapped_text_height(self, fm_text: QFontMetricsF, text: str, width: float) -> float:
+        if not text:
+            return 0.0
+        rect = fm_text.boundingRect(
+            QRectF(0, 0, width, 100000),
+            int(Qt.TextFlag.TextWordWrap),
+            text,
+        )
+        return float(max(rect.height(), fm_text.height()))
+
+    def _fit_text(self, fm_text: QFontMetricsF, text: str, width: float, max_height: float) -> str:
+        """Keep the longest prefix that fits, ending in an ellipsis if clipped."""
+        if max_height <= 0:
+            return ""
+        if self._wrapped_text_height(fm_text, text, width) <= max_height:
+            return text
+        low, high = 0, len(text)
+        best = ""
+        while low <= high:
+            middle = (low + high) // 2
+            candidate = text[:middle].rstrip() + "…"
+            if self._wrapped_text_height(fm_text, candidate, width) <= max_height:
+                best = candidate
+                low = middle + 1
+            else:
+                high = middle - 1
+        return best
+
+    def _layout_blocks(self, width: int, height: int) -> list[tuple[str, str, float, float]]:
+        """Lay out the newest entries inside the fixed card without overflowing.
+
+        The newest entry is always preferred. If it is longer than the available
+        text area it is shortened with an ellipsis. Older entries are added only
+        when their complete block still fits; otherwise they are omitted here
+        (the full text remains in the main window and the TXT transcript).
+        """
         meta, text_font = self._fonts()
         fm_meta = QFontMetricsF(meta)
         fm_text = QFontMetricsF(text_font)
-        inner = max(120.0, width - 48.0)
-        meta_h = fm_meta.height()
-        line_h = fm_text.lineSpacing()
-        blocks: list[tuple[str, str, float, float]] = []
-        for label, timestamp, text in self._entries:
+        inner = max(80.0, float(width - 2 * OVERLAY_PADDING))
+        available = max(0.0, float(height - 2 * OVERLAY_PADDING))
+        meta_h = float(fm_meta.height())
+        selected: list[tuple[str, str, float, float]] = []
+        used = 0.0
+        entries = list(self._entries)
+        for index in range(len(entries) - 1, -1, -1):
+            label, timestamp, text = entries[index]
             meta_text = f"{label}  ·  {timestamp}"
-            rect = fm_text.boundingRect(
-                QRectF(0, 0, inner, 10000),
-                int(Qt.TextFlag.TextWordWrap),
-                text,
-            )
-            text_h = min(max(rect.height(), fm_text.height()), line_h * 4.5)
-            blocks.append((meta_text, text, meta_h, text_h))
-        return blocks
-
-    def _desired_height(self, width: int, maximum: float) -> int:
-        pad = 24
-        gap = 12
-        if not self._entries:
-            height = pad * 2 + 19 + 8 + 30
-            return int(max(96, min(height, maximum)))
-        blocks = self._blocks_for_width(width)
-        content_h = sum(m + 5 + t for _mt, _tx, m, t in blocks) + gap * max(0, len(blocks) - 1)
-        return int(max(116, min(maximum, pad * 2 + content_h)))
+            if index == len(entries) - 1:
+                allowance = available - meta_h - OVERLAY_META_GAP
+                if allowance <= 0:
+                    break
+                full_h = self._wrapped_text_height(fm_text, text, inner)
+                fitted = self._fit_text(fm_text, text, inner, allowance)
+                if not fitted:
+                    break
+                text_h = self._wrapped_text_height(fm_text, fitted, inner)
+                selected.append((meta_text, fitted, meta_h, text_h))
+                used = meta_h + OVERLAY_META_GAP + text_h
+                if full_h > allowance:
+                    break
+            else:
+                text_h = self._wrapped_text_height(fm_text, text, inner)
+                needed = meta_h + OVERLAY_META_GAP + text_h
+                if used + OVERLAY_BLOCK_GAP + needed > available:
+                    break
+                selected.append((meta_text, text, meta_h, text_h))
+                used += OVERLAY_BLOCK_GAP + needed
+        selected.reverse()
+        return selected
 
     def _available_geometry(self, reference: Optional[QRectF] = None):
         screen = None
@@ -154,13 +204,12 @@ class SubtitleOverlay(QWidget):
         return screen.availableGeometry()
 
     def _resize_to_content(self) -> None:
+        """Position the overlay; its fixed size never depends on entry text."""
         avail = self._available_geometry()
         if avail is None:
             return
-        width = int(min(1100, max(540, avail.width() * 0.62)))
-        width = max(360, min(width, avail.width() - 32))
-        max_h = max(130, int(avail.height() * 0.58))
-        height = self._desired_height(width, max_h)
+        width = int(min(OVERLAY_MAX_WIDTH, max(320, avail.width() - 32)))
+        height = int(min(OVERLAY_HEIGHT, max(120, avail.height() - 32)))
         if not self._has_geometry and self._user_positioned and self._saved_pos is not None:
             x, y = self._saved_pos
             x = max(avail.x() + 8, min(x, avail.x() + avail.width() - width - 8))
@@ -204,61 +253,48 @@ class SubtitleOverlay(QWidget):
         painter.drawPath(path)
         painter.setClipPath(path)
 
-        pad = 24
-        width = self.width()
-        height = self.height()
+        pad = float(OVERLAY_PADDING)
+        width = float(self.width())
+        height = float(self.height())
+        inner = max(0.0, width - 2 * pad)
+        available = max(0.0, height - 2 * pad)
         meta_font, text_font = self._fonts()
         fm_meta = QFontMetricsF(meta_font)
-        fm_text = QFontMetricsF(text_font)
-        meta_h = fm_meta.height()
-        gap = 12
+        meta_h = float(fm_meta.height())
 
         if not self._entries:
             painter.setFont(meta_font)
             painter.setPen(QColor(255, 255, 255, 150))
-            painter.drawText(QRectF(pad, pad, width - 2 * pad, meta_h), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), "实时字幕")
+            painter.drawText(QRectF(pad, pad, inner, meta_h), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), "实时字幕")
             placeholder_font = QFont("Microsoft YaHei UI")
             placeholder_font.setPixelSize(max(16, min(22, self._font_size - 4)))
             placeholder_font.setWeight(QFont.Weight.Medium)
             painter.setFont(placeholder_font)
             painter.setPen(QColor(255, 255, 255, 205))
             painter.drawText(
-                QRectF(pad, pad + meta_h + 8, width - 2 * pad, height - pad * 2 - meta_h - 8),
+                QRectF(pad, pad + meta_h + 8, inner, max(0.0, available - meta_h - 8)),
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap),
                 self._placeholder,
             )
             return
 
-        blocks = self._blocks_for_width(width)
-        # Fit the newest blocks from the bottom up.
-        selected: list[tuple[str, str, float, float]] = []
-        used = 0.0
-        available = height - pad * 2
-        for block in reversed(blocks):
-            mt, tx, mh, th = block
-            needed = mh + 5 + th + (gap if selected else 0)
-            if selected and used + needed > available:
-                break
-            selected.append(block)
-            used += needed
-        selected.reverse()
-
-        y = float(pad)
-        if used < available:
-            y += min(0.0, (available - used) * 0.0)
-        for meta_text, text, mh, th in selected:
+        blocks = self._layout_blocks(self.width(), self.height())
+        used = sum(mh + OVERLAY_META_GAP + th for _mt, _tx, mh, th in blocks)
+        used += OVERLAY_BLOCK_GAP * max(0, len(blocks) - 1)
+        y = pad + max(0.0, (available - used) / 2.0)
+        for meta_text, text, mh, th in blocks:
             painter.setFont(meta_font)
             painter.setPen(QColor(255, 255, 255, 165))
-            painter.drawText(QRectF(pad, y, width - 2 * pad, mh), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), meta_text)
-            y += mh + 5
+            painter.drawText(QRectF(pad, y, inner, mh), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), meta_text)
+            y += mh + OVERLAY_META_GAP
             painter.setFont(text_font)
             painter.setPen(self._text_color)
             painter.drawText(
-                QRectF(pad, y, width - 2 * pad, th + 2),
+                QRectF(pad, y, inner, th + 1.0),
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap),
                 text,
             )
-            y += th + gap
+            y += th + OVERLAY_BLOCK_GAP
 
     # ------------------------------------------------------------------
     def mousePressEvent(self, event) -> None:

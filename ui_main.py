@@ -493,7 +493,7 @@ class MainWindow(QMainWindow):
         self.overlay_lines_spin = QSpinBox()
         self.overlay_lines_spin.setRange(1, 4)
         self.overlay_lines_spin.setSuffix(" 行")
-        self.overlay_lines_spin.setToolTip("字幕窗中最多同时保留几条最近的识别结果")
+        self.overlay_lines_spin.setToolTip("最多保留几条最近的识别结果；浮窗大小固定，放不下的旧结果不在浮窗显示")
         self.overlay_lines_spin.setFixedWidth(64)
         overlay_row1.addWidget(font_label)
         overlay_row1.addWidget(self.overlay_font_spin)
