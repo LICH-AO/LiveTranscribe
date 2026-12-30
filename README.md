@@ -17,6 +17,30 @@ TXT 保存在 **文档\实时转写记录**。界面上的「打开本次 TXT」
 
 ## 界面功能
 
+> 以下截图由应用的真实界面配合示例音源、示例文字和示例模型选项渲染，仅用于展示界面与功能；实际显示以运行为准。
+
+**主界面 · 待机**
+
+![实时转写主界面：左侧选择音源，右侧设置识别模型和字幕浮窗，下方显示本次文字记录](docs/screenshots/01-main-ready.png)
+
+**多音源转写 · 运行中**
+
+![多音源转写运行中：整机声音、Chrome、钉钉和 QQ 音乐分别转写，每条记录前标注来源](docs/screenshots/02-multi-source-running.png)
+
+**停止并保存 · 本次记录**
+
+![停止并保存后：显示本次记录段数、已保存的 TXT 文件名，并可打开本次 TXT](docs/screenshots/03-transcript-saved.png)
+
+**识别模型 · 下拉切换**
+
+![识别模型下拉框：内置 SenseVoice Small 以及可切换的其他模型选项](docs/screenshots/04-model-switch.png)
+
+**字幕浮窗 · 字幕显示效果**
+
+![字幕浮窗置于示意背景上的效果：半透明背景、白色字幕并标注来源和时间](docs/screenshots/05-subtitle-overlay.png)
+
+### 功能说明
+
 - **界面样式**：紧凑的 Windows 7 风格经典窗口，默认 780×680，可自由调整大小。
 - **识别模型**：内置 SenseVoiceSmall（中、英、日、韩、粤语，自动加标点）。点「添加模型…」可导入解压好的 sherpa-onnx 本地模型目录，随时切换；「移除」只从列表移除，不删除磁盘文件。切换模型前请先停止转写。
 - **字幕浮窗**：独立置顶小窗，可调字号、文字颜色、背景深浅和显示条数。关闭「鼠标穿透」后可按住浮窗拖动，位置会自动记住。
@@ -58,4 +82,8 @@ python -m venv .venv
 
 仓库出于体积限制不包含 `dist\` 构建产物和 `models\sensevoice-int8\model.int8.onnx` 语音识别权重（超过 GitHub 单文件 100 MB 限制），这些文件仍保留在本机项目目录中。克隆仓库后若要从源码运行或重新打包，请先获取 SenseVoiceSmall int8 模型的 `model.int8.onnx`，放到 `models\sensevoice-int8\`；该目录下的 `tokens.txt` 和 `models\silero_vad.onnx` 已随仓库提供。
 
-依赖版本见 `requirements.txt`；第三方许可见 `licenses\NOTICE.md`。
+依赖版本见 [`requirements.txt`](requirements.txt)；第三方组件与模型的许可说明见 [`licenses/NOTICE.md`](licenses/NOTICE.md)。
+
+## 许可证
+
+本项目原创代码采用 [MIT License](LICENSE) 开源。随附的第三方组件与模型仍遵循各自许可，详见 [`licenses/NOTICE.md`](licenses/NOTICE.md)。
